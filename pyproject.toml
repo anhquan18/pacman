@@ -1,0 +1,19 @@
+[project]
+name = "pacman-arrange"
+version = "1.0.0"
+description = "A* で動くゴーストと、場面で変わる曲を持つパックマンのアレンジ版"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "pygame>=2.1",
+    "numpy",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

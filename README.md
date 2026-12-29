@@ -11,9 +11,16 @@ pygame で作ったパックマンのアレンジ版。ゴーストは4体とも
 
 ## 遊び方
 
+環境は [uv](https://docs.astral.sh/uv/) で作ります。Python 本体もライブラリも uv が用意します。
+
 ```
-pip install -r requirements.txt
-python3 game_start.py
+uv run game_start.py
+```
+
+初回だけ、自動で `.venv` が作られます。uv が無ければ先に入れてください。
+
+```
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 | キー | 動作 |
@@ -58,7 +65,7 @@ python3 game_start.py
 | `parameter.py` | 速さ・得点・配色などの調整値 |
 | `highscore.py` | 記録（`~/.local/share/pacman-arrange/`） |
 
-テスト: `pip install pytest` のあと `python3 -m pytest tests`
+テスト: `uv run pytest`
 
 ## 資料
 

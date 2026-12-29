@@ -1,4 +1,4 @@
-"""パックマン アレンジ版。起動: python3 game_start.py"""
+"""パックマン アレンジ版。起動: uv run game_start.py"""
 import time
 
 import pygame

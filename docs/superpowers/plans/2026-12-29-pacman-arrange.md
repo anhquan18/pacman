@@ -8,7 +8,7 @@
 **Spec:** docs/superpowers/specs/2026-12-29-pacman-arrange-design.md
 
 ## Global Constraints
-- 起動は `python3 game_start.py`。ルール側（parameter/map/astar/character/stage）は pygame を import しない。
+- 起動は `uv run game_start.py`。ルール側（parameter/map/astar/character/stage）は pygame を import しない。
 - 外部素材なし。音の装置なしでも動く。
 
 ## Review Focus
@@ -33,5 +33,5 @@ Files: `synth.py` `music.py` `sound.py` / `tests/test_sound.py`
 Files: `effects.py` `view.py` `highscore.py` `game_start.py` / `tests/test_app.py`
 - [x] 画面遷移を通しで実行、壊れた記録、処理落ち
 ### Task 5: 調整と仕上げ
-Files: `README.md` `requirements.txt`
+Files: `README.md` `pyproject.toml` `uv.lock`
 - [x] 自動操作で難しさを測り調整、描画時間を測る、画面を目で確認、独立レビュー
