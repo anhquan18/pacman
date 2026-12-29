@@ -3,6 +3,12 @@
 pygame で作ったパックマンのアレンジ版。ゴーストは4体とも **A\*** で道を決めます。
 （もともと A\* の自習用に始めたプロジェクトです。探索の本体は `astar.py`）
 
+![緊張の場面。線はゴーストが A* で選んだ経路](docs/images/paths.png)
+
+| タイトル | 反撃 | フィーバー |
+|---|---|---|
+| ![](docs/images/title.png) | ![](docs/images/power.png) | ![](docs/images/fever.png) |
+
 ## 遊び方
 
 ```
@@ -52,4 +58,9 @@ python3 game_start.py
 | `parameter.py` | 速さ・得点・配色などの調整値 |
 | `highscore.py` | 記録（`~/.local/share/pacman-arrange/`） |
 
-テスト: `python3 -m pytest tests`
+テスト: `pip install pytest` のあと `python3 -m pytest tests`
+
+## 資料
+
+- [仕組みの解説](docs/how-it-works.md): A\* の使い方、曲の切り替え、最適化、調整のしかた
+- [設計](docs/superpowers/specs/2026-12-29-pacman-arrange-design.md) / [作業計画](docs/superpowers/plans/2026-12-29-pacman-arrange.md)

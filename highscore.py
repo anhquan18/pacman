@@ -20,8 +20,9 @@ class Scores(object):
             with open(self.path) as f:
                 data = json.load(f)
             entries = [{'score': int(e['score']), 'level': int(e['level'])} for e in data['scores']]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             return []
+        entries = [e for e in entries if e['score'] > 0]
         return sorted(entries, key=lambda e: -e['score'])[:KEEP]
 
     @property

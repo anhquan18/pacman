@@ -21,17 +21,17 @@
 ### Task 1: 迷路と A*
 Files: `parameter.py` `map.py` `astar.py` / `tests/test_astar.py`
 Produces: `map.neighbors(tile, ghost=False)`, `map.distances(start)`, `map.start_dots()`, `astar.astar(start, goal, neighbors, cost=None, banned=None) -> list`
-- [ ] 最短長が幅優先探索と一致、トンネルを使う、費用で迂回、到達不能は `[]`
+- [x] 最短長が幅優先探索と一致、トンネルを使う、費用で迂回、到達不能は `[]`
 ### Task 2: 移動とルール
 Files: `character.py` `stage.py` / `tests/test_rules.py`
 Produces: `World(seed).step(dt)`, `.turn(dir)`, `.dash()`, `.events`, `.scene()`
-- [ ] 早押しで曲がる、壁に入らない（乱数操作）、コンボ、連続食い、すれすれ、ダッシュ、残機、クリア、目の帰還、場面の優先順
+- [x] 早押しで曲がる、壁に入らない（乱数操作）、コンボ、連続食い、すれすれ、ダッシュ、残機、クリア、目の帰還、場面の優先順
 ### Task 3: 音
 Files: `synth.py` `music.py` `sound.py` / `tests/test_sound.py`
-- [ ] 全曲が鳴る・音割れなし・継ぎ目なし・通常と緊張が同じ長さ・下への切替は待つ・装置なしでも動く
+- [x] 全曲が鳴る・音割れなし・継ぎ目なし・通常と緊張が同じ長さ・下への切替は待つ・装置なしでも動く
 ### Task 4: 画面とゲーム本体
 Files: `effects.py` `view.py` `highscore.py` `game_start.py` / `tests/test_app.py`
-- [ ] 画面遷移を通しで実行、壊れた記録、処理落ち
+- [x] 画面遷移を通しで実行、壊れた記録、処理落ち
 ### Task 5: 調整と仕上げ
 Files: `README.md` `requirements.txt`
-- [ ] 自動操作で難しさを測り調整、描画時間を測る、画面を目で確認、独立レビュー
+- [x] 自動操作で難しさを測り調整、描画時間を測る、画面を目で確認、独立レビュー

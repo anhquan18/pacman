@@ -119,6 +119,7 @@ class Audio(object):
         self.position = dict.fromkeys(music.SONGS, 0.0)
         self.master = 1.0
         self._dot = 0
+        self._quiet = False
         self._closing = False
         self._thread = None
         try:
@@ -172,7 +173,7 @@ class Audio(object):
 
     def stop_jingle(self):
         if self.enabled:
-            self.jingle_channel.fadeout(150)
+            self.jingle_channel.stop()
 
     def cycle_mode(self):
         self.mode = MODES[(MODES.index(self.mode) + 1) % len(MODES)]
@@ -192,6 +193,9 @@ class Audio(object):
     def update(self, scene, dt, quiet=False):
         """毎コマ呼ぶ。scene が None なら曲を止める。"""
         current = self.director.update(scene, dt)
+        if self.enabled and quiet != self._quiet:
+            (self.jingle_channel.pause if quiet else self.jingle_channel.unpause)()
+        self._quiet = quiet
         self.master += ((0.35 if quiet else 1.0) - self.master) * min(1.0, dt * 8)
         for name in music.SONGS:
             want = 1.0 if name == current else 0.0

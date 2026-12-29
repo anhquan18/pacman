@@ -5,9 +5,8 @@ import pygame
 import pytest
 
 import highscore
-import map as maze
 from game_start import App
-from parameter import GAUGE_MAX, STEP
+from parameter import GAUGE_MAX, STEP, UP
 
 
 def key(k):
@@ -143,3 +142,71 @@ def test_power_maze_is_prepared_before_play(app):
     app.world.start_power()
     app.frame(STEP, [])
     assert len(prepared) == 2 and set(app.view.mazes) == prepared
+
+
+@pytest.mark.parametrize('leave', [[key(pygame.K_p), key(pygame.K_q)], [key(pygame.K_p), key(pygame.K_r)],
+                                   [pygame.event.Event(pygame.QUIT)]])
+def test_leaving_a_run_keeps_the_score(app, leave):
+    start(app)
+    app.world.score = 999
+    app.frame(STEP, leave)
+    assert app.scores.best == 999
+
+
+def test_pause_is_still_and_accepts_a_new_direction(app):
+    start(app)
+    app.fx.shock(20)
+    app.frame(STEP, [key(pygame.K_p), key(pygame.K_UP)])
+    assert app.world.pacman.want == UP
+    assert app.fx.offset() == (0, 0)
+
+
+def test_power_warning_stops_when_play_stops(app):
+    start(app)
+    played = []
+    app.audio.play = played.append
+    app.world.start_power()
+    app.world.power_timer = 1.0
+    app.world.state, app.world.state_timer = 'clear', 1.0
+    frames(app, 40)
+    assert 'power_warn' not in played
+
+
+@pytest.mark.parametrize('dt', [0.016, 0.0167, 0.018, 0.020, 0.025, 1 / 144.0])
+def test_game_speed_does_not_depend_on_frame_rate(app, dt):
+    start(app)
+    app.world.ghosts = []
+    app.world.dots.add((1, 1))
+    before = app.world.time
+    n = int(3 / dt)
+    for _ in range(n):
+        app.frame(dt, [])
+        app.freeze = 0
+    assert abs(app.world.time - before - n * dt) < 0.04
+
+
+def test_fullscreen_switch_does_not_pause(app):
+    start(app)
+    app.frame(STEP, [key(pygame.K_F11), pygame.event.Event(pygame.WINDOWFOCUSLOST)])
+    assert app.mode == 'play'
+
+
+@pytest.mark.parametrize('text', ['{"scores":[{"score":1e999,"level":1}]}', '[' * 100000,
+                                  '{"scores":[{"score":-5,"level":1}]}'],
+                         ids=['huge', 'deep', 'negative'])
+def test_odd_score_files(tmpdir, text):
+    f = tmpdir.join('s.json')
+    f.write(text)
+    assert highscore.Scores(str(f)).entries == []
+
+
+def test_stage_change_has_no_heavy_frame(app):
+    """次のステージの絵は、クリアの演出中に作り終えておく。"""
+    start(app)
+    frames(app, 2)
+    app.world.dots = {app.world.pacman.nearest}
+    while app.world.level == 1:
+        if app.world.state == 'clear' and app.world.state_timer < 0.05:
+            assert len(app.view.mazes) == 4
+        frames(app, 1)
+    assert len(app.view.mazes) == 2

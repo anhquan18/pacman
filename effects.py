@@ -13,7 +13,7 @@ class Effects(object):
         self.particles = []     # [x, y, vx, vy, 残り, 全体, 色, 大きさ]
         self.rings = []         # [x, y, 残り, 全体, 色, 最大半径]
         self.popups = []        # [x, y, 残り, 全体, 文字, 色, 大きさ]
-        self.trail = []         # [x, y, 残り, 全体, 向き]
+        self.trail = []         # [x, y, 残り, 全体]
         self.banner = None      # [文字, 色, 残り, 全体]
         self.shake = 0.0
 

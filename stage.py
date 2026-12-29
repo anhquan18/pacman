@@ -126,6 +126,7 @@ class World(object):
             self._eat(tile)
         if not self.dots:
             self.state, self.state_timer = 'clear', CLEAR_TIME
+            self.dash_timer = 0.0
             self.emit('clear', level=self.level)
             return
         self.measure_threat()
@@ -241,7 +242,7 @@ class World(object):
         points = GHOST_SCORES[min(self.chain, 3)]
         self.chain += 1
         self.combo_timer = COMBO_WINDOW
-        g.mode, g.fright, g.path = 'eyes', False, []
+        g.mode, g.fright, g.stun, g.path = 'eyes', False, 0.0, []
         self.add_score(points)
         self.add_gauge(15)
         self.emit('ghost', pos=g.pos, points=points, chain=self.chain, role=g.role)

@@ -3,7 +3,7 @@ import random
 import pytest
 
 import map as maze
-from parameter import (DASH_COST, DIRECTIONS, DOWN, GAUGE_MAX, LEFT, MAX_MULTIPLIER, RIGHT,
+from parameter import (DASH_COST, DIRECTIONS, GAUGE_MAX, LEFT, MAX_MULTIPLIER, RIGHT,
                        STEP, UP, LevelParams)
 from stage import World
 
@@ -229,3 +229,28 @@ def test_later_levels_are_harder():
     assert a.mistake > b.mistake > c.mistake == 0
     assert a.fright_time > c.fright_time > 2
     assert c.ghost_speed < c.pacman_speed
+
+
+def test_near_miss_is_forgotten_when_power_starts(world):
+    g = world.ghosts[0]
+    hunt(g, (9, 15))
+    world.near_check(g, 1.0)
+    world.start_power()
+    assert not g.near
+
+
+def test_clearing_ends_the_dash(world):
+    world.gauge = GAUGE_MAX
+    world.dash()
+    world.dots.clear()
+    world.step(STEP)
+    assert world.state == 'clear' and world.dash_timer == 0
+
+
+def test_eaten_ghost_leaves_at_once_even_if_stunned(world):
+    g = world.ghosts[0]
+    hunt(g, world.pacman.tile, stun=1.5)
+    g.fright = True
+    world.power_timer = 5
+    world.collide()
+    assert g.mode == 'eyes' and g.stun == 0

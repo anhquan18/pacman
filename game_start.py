@@ -1,4 +1,6 @@
 """パックマン アレンジ版。起動: python3 game_start.py"""
+import time
+
 import pygame
 from pygame.locals import (K_DOWN, K_ESCAPE, K_F11, K_KP_ENTER, K_LEFT, K_LSHIFT, K_RETURN, K_RIGHT,
                            K_RSHIFT, K_SPACE, K_UP, KEYDOWN, QUIT, K_a, K_m, K_p, K_q, K_r)
@@ -6,7 +8,7 @@ from pygame.locals import (K_DOWN, K_ESCAPE, K_F11, K_KP_ENTER, K_LEFT, K_LSHIFT
 import view
 from effects import Effects
 from highscore import Scores
-from parameter import DOWN, FPS, LEFT, RIGHT, STEP, UP, ghost_colors, theme, white, yellow
+from parameter import DOWN, LEFT, RIGHT, STEP, UP, ghost_colors, theme, white, yellow
 from sound import Audio
 from stage import World
 
@@ -34,6 +36,8 @@ class App(object):
         self.show_paths = False
         self.clock = 0.0
         self.lag = 0.0
+        self.drift = 0.0            # 丸めた時間と実際の時間の差
+        self.ignore_focus = 0.0     # 全画面の切り替え直後はフォーカス喪失を無視する
         self.freeze = 0.0           # 食べた瞬間に世界を止める残り秒数
         self.warn = 0.0
         self.rank = None
@@ -41,11 +45,14 @@ class App(object):
 
     # ---- 進行 ----
     def run(self):
-        timer = pygame.time.Clock()
+        now = due = time.perf_counter()
         dt = STEP
         while self.frame(dt, pygame.event.get()):
             pygame.display.flip()
-            dt = timer.tick(FPS) / 1000.0
+            due = max(due + STEP, time.perf_counter() - STEP)   # 遅れても早回しで取り返さない
+            time.sleep(max(0.0, due - time.perf_counter()))
+            before, now = now, time.perf_counter()
+            dt = now - before
         self.close()
 
     def close(self):
@@ -56,23 +63,44 @@ class App(object):
         """1コマ分。終了するなら False。"""
         for event in events:
             if event.type == QUIT:
+                self._record()
                 return False
-            if event.type == pygame.WINDOWFOCUSLOST and self.mode == 'play':
-                self.mode = 'pause'
+            if event.type == pygame.WINDOWFOCUSLOST:
+                if self.mode == 'play' and self.ignore_focus <= 0:
+                    self.mode = 'pause'
             elif event.type == KEYDOWN and not self._key(event.key):
                 return False
-        dt = min(dt, MAX_LAG)
-        if abs(dt - STEP) < 0.004:      # 時計の細かなずれで動きがカクつくのを防ぐ
-            dt = STEP
+        dt = self._steady(min(dt, MAX_LAG))
         self.clock += dt
+        self.ignore_focus -= dt
         if self.mode == 'play':
             self._advance(dt)
         elif self.mode == 'gameover':
             self.since_over += dt
             self.fx.update(dt)
+        elif self.mode == 'pause':
+            self.fx.shake = 0.0
+        if self.mode in ('title', 'gameover'):
+            self.view.prepare_some(1)
         self.audio.update(self._song(), dt, quiet=self.mode == 'pause')
         self._draw(dt)
         return True
+
+    def _steady(self, dt):
+        """60fps 前後の細かな揺れをならす。ならした分は貯めておき、まとめて返す。"""
+        if abs(dt - STEP) < 0.004:
+            self.drift += dt - STEP
+            dt = STEP
+        if abs(self.drift) >= STEP:
+            back = STEP if self.drift > 0 else -STEP
+            self.drift -= back
+            dt += back
+        return dt
+
+    def _record(self):
+        """遊んでいる途中でやめても得点を残す。"""
+        if self.world and self.mode in ('play', 'pause'):
+            self.rank = self.scores.add(self.world.score, self.world.level)
 
     def _start(self):
         self.world = World(self.seed)
@@ -84,6 +112,7 @@ class App(object):
             self.audio.cycle_mode()
         elif key == K_F11:
             self.fullscreen = not self.fullscreen
+            self.ignore_focus = 1.0
             self.view.set_screen(view.open_window(self.fullscreen))
         elif self.mode == 'title':
             if key == K_ESCAPE:
@@ -101,10 +130,15 @@ class App(object):
             elif key in (K_p, K_ESCAPE):
                 self.mode = 'pause'
         elif self.mode == 'pause':
-            if key == K_r:
-                self._start()
-            elif key == K_q:
-                self.mode = 'title'
+            if key in ARROWS:
+                self.world.turn(ARROWS[key])
+            elif key in (K_r, K_q):
+                self._record()
+                self.audio.stop_jingle()
+                if key == K_r:
+                    self._start()
+                else:
+                    self.mode = 'title'
             elif key in ENTER or key in (K_p, K_ESCAPE):
                 self.mode = 'play'
         elif self.mode == 'gameover' and self.since_over > 0.8:     # 連打での読み飛ばしを防ぐ
@@ -129,8 +163,10 @@ class App(object):
                     self._react(name, data)
         if world.dash_timer > 0:
             x, y = view.center(world.pacman.pos)
-            self.fx.trail.append([int(x), int(y), 0.3, 0.3, world.pacman.dir])
-        if any(g.fright for g in world.ghosts) and world.power_timer < 2.0:
+            self.fx.trail.append([int(x), int(y), 0.3, 0.3])
+        if world.state == 'clear':
+            self.view.prepare_some(world.level + 1)
+        if world.state == 'play' and any(g.fright for g in world.ghosts) and world.power_timer < 2.0:
             self.warn -= dt
             if self.warn <= 0:
                 self.warn = 0.25
@@ -214,8 +250,8 @@ class App(object):
             self.view.prepare(world.level)
             audio.play('ready')
         elif name == 'gameover':
+            self._record()
             self.mode, self.since_over = 'gameover', 0.0
-            self.rank = self.scores.add(world.score, world.level)
             audio.play('gameover')
         elif name in ('dash', 'dash_ready', 'fruit_appear'):
             audio.play(name)

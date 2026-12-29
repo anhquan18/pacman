@@ -105,6 +105,7 @@ class Ghost(Mover):
         if self.mode == 'eyes':
             return
         self.fright = True
+        self.near = False
         self.path = []
         if self.mode == 'hunt':
             self.turn_back()

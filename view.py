@@ -4,7 +4,7 @@ import math
 import pygame
 
 import map as maze
-from parameter import (COMBO_STEP, COMBO_WINDOW, DASH_COST, DIRECTIONS, DOWN, GAUGE_MAX, LEFT,
+from parameter import (COMBO_STEP, COMBO_WINDOW, DASH_COST, DIRECTIONS, DYING_TIME, LEFT,
                        MAX_MULTIPLIER, RIGHT, UP, black, fruit, game_max_col, game_max_row,
                        ghost_colors, maze_px, panel_px, theme, wall_size, white, win_height,
                        win_width, yellow)
@@ -54,6 +54,7 @@ class View(object):
         self.ghosts = self._ghost_frames()
         self.fruits = {}
         self.mazes = {}
+        self._building = (None, iter(()))
         self.edges = self._edge_shades()
         self.dim = pygame.Surface((win_width, win_height), pygame.SRCALPHA)
         self.dim.fill((4, 4, 14, 178))
@@ -216,24 +217,38 @@ class View(object):
             pygame.draw.line(big, (140, 100, 60), (20 * S, 12 * S), (21 * S, 5 * S), 2 * S)
             leaf(21, 5)
 
+    # 迷路の絵は重いので、クリアの演出中などに少しずつ作っておく
     def maze_images(self, level, variant):
         """明るさを変えた迷路の絵。variant='hot' はパワー・フィーバー中の配色。"""
-        wall, accent, ground = theme(level)
-        k = (wall, variant)
-        if k not in self.mazes:
-            if len(self.mazes) > 1:         # 前のステージの分は捨てる
-                self.mazes.clear()
-            if variant == 'hot':
-                wall, accent, ground = accent, white, scale(ground, 1.9)
-            self.mazes[k] = self._draw_maze(wall, accent, ground)
-        return self.mazes[k]
+        if (theme(level), variant) not in self.mazes:
+            self.prepare(level)
+        return self.mazes[(theme(level), variant)]
 
     def prepare(self, level):
-        """ステージの絵を遊び始める前に作っておき、途中で止まらないようにする。"""
-        for variant in ('cool', 'hot'):
-            self.maze_images(level, variant)
+        """そのステージの絵を最後まで作り、ほかのステージの分を捨てる。"""
+        while self.prepare_some(level):
+            pass
+        self.mazes = {k: v for k, v in self.mazes.items() if k[0] == theme(level)}
 
-    def _draw_maze(self, wall, accent, ground):
+    def prepare_some(self, level):
+        """1コマに収まる分だけ作る。まだ続きがあれば True。"""
+        if self._building[0] != theme(level):
+            self._building = (theme(level), self._build_mazes(theme(level)))
+        if next(self._building[1], None):
+            return True
+        self._building = (None, iter(()))
+        return False
+
+    def _build_mazes(self, colors):
+        wall, accent, ground = colors
+        for variant, palette in (('cool', colors), ('hot', (accent, white, scale(ground, 1.9)))):
+            if (colors, variant) not in self.mazes:
+                images = []
+                for _ in self._draw_maze(images, *palette):
+                    yield True
+                self.mazes[(colors, variant)] = images
+
+    def _draw_maze(self, images, wall, accent, ground):
         k = 2
         size = maze_px * k
         line = pygame.Surface((size, size))
@@ -252,17 +267,18 @@ class View(object):
                 (ax, ay), (bx, by) = center(a), center(b)
                 box = pygame.Rect(ax * k, ay * k, (bx - ax) * k, (by - ay) * k)
                 pygame.draw.rect(line, color, box.inflate(width * k, width * k), 0, width * k // 2)
+            yield
         line = pygame.transform.smoothscale(line, (maze_px, maze_px))
         soft = pygame.transform.smoothscale(line, (maze_px // 6, maze_px // 6))
         soft = pygame.transform.smoothscale(soft, (maze_px, maze_px))
+        yield
 
         base = pygame.Surface((maze_px, maze_px))
         base.fill(ground)
         for tile in maze.ALL_TILES:
             x, y = center(tile)
-            pygame.draw.circle(base, scale(mix(ground, wall, 0.12), 1.0), (x, y), 1)
+            pygame.draw.circle(base, mix(ground, wall, 0.12), (x, y), 1)
         dx, dy = center(maze.DOOR)
-        images = []
         for i in range(GLOW_LEVELS):
             image = base.copy()
             strength = int(120 + 135 * i / (GLOW_LEVELS - 1.0))
@@ -272,7 +288,7 @@ class View(object):
             image.blit(line, (0, 0), None, ADD)
             pygame.draw.rect(image, accent, (dx - HALF, dy - 3, wall_size, 6), 0, 3)
             images.append(image.convert())
-        return images
+            yield
 
     def _edge_shades(self):
         """危険が迫った時に画面の縁に出す赤い影。濃さ8段階。"""
@@ -397,7 +413,7 @@ class View(object):
         if world.state == 'gameover':
             return
         if world.state == 'dying':
-            t = 1 - max(0.0, world.state_timer) / 1.7
+            t = 1 - max(0.0, world.state_timer) / DYING_TIME
             if t < 0.25:
                 image = self.pac[(pac.dir, 4)]
             else:
@@ -405,7 +421,8 @@ class View(object):
                 if k <= 0.02:
                     return
                 image = pygame.transform.rotozoom(self.pac[(UP, 8)], t * 720, k)
-            self.board.blit(image, image.get_rect(center=(x, y)))
+            for px, py in self._each_side(x, y):
+                self.board.blit(image, image.get_rect(center=(px, py)))
             return
         mouth = 3
         if pac.moving and world.state == 'play':
@@ -455,7 +472,7 @@ class View(object):
             pygame.draw.circle(self.board, color, (int(x + shift), int(y + shift)), 9, 3)
 
     def _draw_trail(self, fx):
-        for x, y, left, total, _ in fx.trail:
+        for x, y, left, total in fx.trail:
             self.shine(self.board, GAUGE_COLOR, (x, y), 30, 0.7 * left / total)
 
     def _draw_effects(self, fx):
@@ -469,9 +486,9 @@ class View(object):
         board.blits(sprites, False)
         for x, y, left, total, color, radius in fx.rings:
             k = left / total
-            pygame.draw.circle(board, scale(color, k), (int(x), int(y)),
+            pygame.draw.circle(board, scale(color, 0.4 + 0.6 * k), (int(x), int(y)),
                                max(2, int(radius * (1 - k * k))), max(1, int(6 * k)))
-        for x, y, left, total, word, color, size in fx.popups:
+        for x, y, left, _, word, color, size in fx.popups:
             image = self.text(word, size, color)
             rect = image.get_rect(center=(int(x), int(y)))
             rect.clamp_ip(board.get_rect())
