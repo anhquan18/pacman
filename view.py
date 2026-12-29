@@ -221,12 +221,17 @@ class View(object):
         wall, accent, ground = theme(level)
         k = (wall, variant)
         if k not in self.mazes:
-            if len(self.mazes) > 3:
+            if len(self.mazes) > 1:         # 前のステージの分は捨てる
                 self.mazes.clear()
             if variant == 'hot':
                 wall, accent, ground = accent, white, scale(ground, 1.9)
             self.mazes[k] = self._draw_maze(wall, accent, ground)
         return self.mazes[k]
+
+    def prepare(self, level):
+        """ステージの絵を遊び始める前に作っておき、途中で止まらないようにする。"""
+        for variant in ('cool', 'hot'):
+            self.maze_images(level, variant)
 
     def _draw_maze(self, wall, accent, ground):
         k = 2
@@ -245,9 +250,8 @@ class View(object):
         for width, color in ((24, wall), (18, scale(wall, 0.16))):
             for a, b in segments:
                 (ax, ay), (bx, by) = center(a), center(b)
-                pygame.draw.circle(line, color, (ax * k, ay * k), width * k // 2)
-                if a != b:
-                    pygame.draw.line(line, color, (ax * k, ay * k), (bx * k, by * k), width * k)
+                box = pygame.Rect(ax * k, ay * k, (bx - ax) * k, (by - ay) * k)
+                pygame.draw.rect(line, color, box.inflate(width * k, width * k), 0, width * k // 2)
         line = pygame.transform.smoothscale(line, (maze_px, maze_px))
         soft = pygame.transform.smoothscale(line, (maze_px // 6, maze_px // 6))
         soft = pygame.transform.smoothscale(soft, (maze_px, maze_px))
@@ -441,8 +445,9 @@ class View(object):
             shift = (i - 1.5) * 5
             color = ghost_colors[g.role]
             rest = g.path[g.path.index(g.tile):] if g.tile in g.path else g.path
+            rest = [g.pos] + rest[1:]
             for a, b in zip(rest, rest[1:]):
-                if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+                if abs(a[0] - b[0]) + abs(a[1] - b[1]) > 1.01:      # トンネルの継ぎ目
                     continue
                 (ax, ay), (bx, by) = center(a), center(b)
                 pygame.draw.line(self.board, color, (ax + shift, ay + shift), (bx + shift, by + shift), 3)
@@ -579,6 +584,24 @@ class View(object):
             pygame.draw.rect(self.screen, color, (x, y, w, height), 0, height // 2)
 
     # ---- タイトルと重ねる画面 ----
+    def _title_glow(self, word):
+        """文字をぼかした光。拍に合わせる4段階の明るさ。"""
+        if 'title' not in self._glows:
+            image = self.text(word, 150, yellow)
+            w, h = image.get_width() + 160, image.get_height() + 120
+            flat = pygame.Surface((w, h))
+            flat.blit(image, (80, 60))
+            for k in (4, 10, 16):
+                flat = pygame.transform.smoothscale(
+                    pygame.transform.smoothscale(flat, (w // k, h // k)), (w, h))
+            levels = []
+            for i in range(4):
+                copy = flat.copy()
+                copy.fill((110 + 40 * i,) * 3, None, pygame.BLEND_RGB_MULT)
+                levels.append(copy.convert())
+            self._glows['title'] = levels
+        return self._glows['title']
+
     def draw_title(self, scores, clock, beat):
         s = self.screen
         s.fill((7, 6, 20))
@@ -593,12 +616,8 @@ class View(object):
         pygame.draw.line(s, (170, 110, 255), (0, horizon), (win_width, horizon), 2)
 
         word = 'PAC-MAN'
-        for r, k in ((14, 0.10), (8, 0.16)):
-            image = self.text(word, 150, scale(yellow, k + 0.06 * (1 - beat)))
-            for i in range(8):
-                a = i * math.pi / 4
-                rect = image.get_rect(center=(cx + int(math.cos(a) * r), 150 + int(math.sin(a) * r)))
-                s.blit(image, rect, None, ADD)
+        halo = self._title_glow(word)[int((1 - beat) * 3.99)]
+        s.blit(halo, halo.get_rect(center=(cx, 150)), None, ADD)
         self.write(s, word, 150, yellow, (cx, 150), 'center')
         self.write(s, 'ARRANGE  EDITION', 30, (120, 226, 255), (cx, 252), 'center')
 

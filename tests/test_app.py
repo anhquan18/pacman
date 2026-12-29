@@ -133,3 +133,13 @@ def test_scores_keep_top_five(tmpdir):
     ranks = [s.add(v, 1) for v in (10, 50, 30, 40, 20, 5)]
     assert ranks == [1, 1, 2, 2, 4, None]
     assert [e['score'] for e in s.entries] == [50, 40, 30, 20, 10]
+
+
+def test_power_maze_is_prepared_before_play(app):
+    """初めてパワーエサを取った瞬間に絵を作り始めて止まる、を防ぐ。"""
+    start(app)
+    app.frame(STEP, [])
+    prepared = set(app.view.mazes)
+    app.world.start_power()
+    app.frame(STEP, [])
+    assert len(prepared) == 2 and set(app.view.mazes) == prepared

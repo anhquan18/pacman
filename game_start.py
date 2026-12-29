@@ -211,6 +211,7 @@ class App(object):
             audio.play('clear')
         elif name == 'ready':
             fx.clear()
+            self.view.prepare(world.level)
             audio.play('ready')
         elif name == 'gameover':
             self.mode, self.since_over = 'gameover', 0.0
