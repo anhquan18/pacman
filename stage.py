@@ -1,201 +1,291 @@
+"""ゲームのルール。画面も音も持たず、1/60 秒ずつ進んで出来事を events に積む。"""
 import math
-import sys
-import pygame
-import map
-import character
-from parameter import *
+import random
+
+import map as maze
+from character import Ghost, Pacman
+from parameter import (CLEAR_TIME, COMBO_STEP, COMBO_WINDOW, DASH_COST, DASH_SPEED, DASH_TIME,
+                       DOT_SCORE, DYING_TIME, EXTRA_LIFE_SCORES, FRUIT_AT_DOTS, FRUIT_TIME,
+                       GAUGE_MAX, GHOST_SCORES, HIT_DISTANCE, LAST_SPURT_DOTS, MAX_MULTIPLIER,
+                       NEAR_DISTANCE, NEAR_EXIT, NEAR_MISS_SCORE, POWER_SCORE, READY_TIME,
+                       START_LIVES, STUN_TIME, LevelParams, fruit)
+
+FAR = 99
 
 
-class Screen(object):
-    def __init__(self):
-        self.row = game_max_row
-        self.col = game_max_col
-        self.win_height = max_height
-        self.win_width = max_width
+class World(object):
+    """state: ready -> play -> dying / clear -> ... -> gameover"""
 
-    def display(self):
-        global game_dis
-        game_dis = pygame.display.set_mode((self.win_width, self.win_height))
-        pygame.display.set_caption('PACMAN')
+    def __init__(self, seed=None):
+        self.rng = random.Random(seed)
+        self.events = []
+        self.score = 0
+        self.lives = START_LIVES
+        self.level = 0
+        self.gauge = DASH_COST
+        self.time = 0.0
+        self.deaths = 0
+        self.best_combo = 0
+        self.next_level()
 
-    def update(self, pacman_direction):
-        for new_update in character.pacman.update(world_state.fruit_map, pacman_direction):
-            self.draw_screen(self.game_over())
-            character.ghost.update()
-            pygame.display.update()
+    # ---- 準備 ----
+    def next_level(self):
+        self.level += 1
+        self.params = LevelParams(self.level)
+        self.dots = maze.start_dots()
+        self.eaten = 0
+        self.place()
 
-    def draw_screen(self, finished):
-        for y in range(self.row):
-            for x in range(self.col):
-                if world_state.game_map[y][x] == have_wall:
-                    color = wall_color
-                else:
-                    color = black
+    def place(self):
+        self.pacman = Pacman()
+        homes = (maze.HOUSE_EXIT, (10, 10), (9, 10), (11, 10))
+        roles = ('chaser', 'ambusher', 'flanker', 'drifter')
+        self.ghosts = [Ghost(r, h, w) for r, h, w in zip(roles, homes, self.params.release)]
+        self.combo = 0
+        self.combo_timer = 0.0
+        self.power_timer = 0.0
+        self.chain = 0
+        self.dash_timer = 0.0
+        self.fruit_timer = 0.0
+        self.phase = 'scatter'
+        self.phase_timer = self.params.scatter_time
+        self.measure_threat()
+        self.state = 'ready'
+        self.state_timer = READY_TIME
+        self.emit('ready')
 
-                pygame.draw.rect(game_dis, color, (x*wall_size,y*wall_size, wall_size, wall_size))
-                if world_state.fruit_map[y][x] != no_fruit:
-                    pygame.draw.circle(game_dis, yellow, (x*wall_size + (wall_size/2), y*wall_size + (wall_size/2)),8)
+    # ---- 操作 ----
+    def turn(self, direction):
+        self.pacman.want = direction
 
-    def reset_screen(self):
-        world_state.reset_map()
-        character.pacman.state_initial()
-    
-    def change_screen(self):
-        pass
+    def dash(self):
+        if self.state != 'play' or self.dash_timer > 0 or self.gauge < DASH_COST:
+            return False
+        self.gauge -= DASH_COST
+        self.dash_timer = DASH_TIME
+        self.emit('dash', pos=self.pacman.pos)
+        return True
 
-    def game_over(self):
-        for y in range(self.row):
-            for x in range(self.col):
-                if world_state.fruit_map[y][x] != no_fruit:
-                    return False
+    # ---- 参照 ----
+    @property
+    def multiplier(self):
+        return min(MAX_MULTIPLIER, 1 + self.combo // COMBO_STEP)
+
+    @property
+    def last_spurt(self):
+        return len(self.dots) <= LAST_SPURT_DOTS
+
+    def scene(self):
+        """今の場面。曲と画面の雰囲気はこれで決まる。"""
+        if any(g.fright for g in self.ghosts):
+            return 'power'
+        if self.multiplier == MAX_MULTIPLIER:
+            return 'fever'
+        if self.last_spurt:
+            return 'climax'
+        return 'tension' if self.tense else 'normal'
+
+    def emit(self, name, **data):
+        self.events.append((name, data))
+
+    def pop_events(self):
+        events, self.events = self.events, []
+        return events
+
+    # ---- 進行 ----
+    def step(self, dt):
+        self.time += dt
+        if self.state == 'play':
+            self._play(dt)
+            return
+        if self.state == 'gameover':
+            return
+        self.state_timer -= dt
+        if self.state_timer > 0:
+            return
+        if self.state == 'ready':
+            self.state = 'play'
+            self.emit('go')
+        elif self.state == 'clear':
+            self.next_level()
+        elif self.state == 'dying':
+            self.lives -= 1
+            if self.lives > 0:
+                self.gauge = max(self.gauge, DASH_COST)
+                self.place()
+            else:
+                self.state = 'gameover'
+                self.emit('gameover')
+
+    def _play(self, dt):
+        self._timers(dt)
+        rate = DASH_SPEED if self.dash_timer > 0 else 1.06 if self.power_timer > 0 else 1.0
+        self.dash_timer = max(0.0, self.dash_timer - dt)
+        pac = self.pacman
+        for tile in pac.step(self.params.pacman_speed * rate * dt) + [pac.nearest]:
+            self._eat(tile)
+        if not self.dots:
+            self.state, self.state_timer = 'clear', CLEAR_TIME
+            self.emit('clear', level=self.level)
+            return
+        self.measure_threat()
+        for g in self.ghosts:
+            g.step(self, dt)
+        self.collide()
+
+    def _timers(self, dt):
+        if self.combo:
+            self.combo_timer -= dt * (0.5 if self.power_timer > 0 else 1.0)
+            if self.combo_timer <= 0:
+                self.emit('combo_break', combo=self.combo)
+                self.combo = 0
+        if self.power_timer > 0:
+            self.power_timer -= dt
+            if self.power_timer <= 0 or not any(g.fright for g in self.ghosts):
+                self._end_power()
         else:
-            return True
+            self.phase_timer -= dt
+            if self.phase_timer <= 0:
+                self.phase = 'chase' if self.phase == 'scatter' else 'scatter'
+                self.phase_timer = (self.params.chase_time if self.phase == 'chase'
+                                    else self.params.scatter_time)
+        if self.fruit_timer > 0:
+            self.fruit_timer -= dt
 
-    def color_for_finishing(self, color):
-        pass
+    # ---- 得点 ----
+    def add_score(self, points):
+        before = self.score
+        self.score += points
+        for line in EXTRA_LIFE_SCORES:
+            if before < line <= self.score:
+                self.lives += 1
+                self.emit('extra_life')
 
+    def add_gauge(self, amount):
+        was = self.gauge
+        self.gauge = min(GAUGE_MAX, self.gauge + amount)
+        if was < DASH_COST <= self.gauge:
+            self.emit('dash_ready')
 
-class WorldState(object):
-    def __init__(self):
-        self.reset_map()
+    def _eat(self, tile):
+        if tile in self.dots:
+            self.dots.remove(tile)
+            self.eaten += 1
+            power = tile in maze.POWER_DOTS
+            old = self.multiplier
+            self.combo += 1
+            self.combo_timer = COMBO_WINDOW
+            self.best_combo = max(self.best_combo, self.combo)
+            self.add_score((POWER_SCORE if power else DOT_SCORE) * self.multiplier)
+            self.add_gauge(1.0)
+            self.emit('dot', pos=tile, combo=self.combo)
+            if self.multiplier > old:
+                self.emit('fever' if self.multiplier == MAX_MULTIPLIER else 'combo_up',
+                          pos=tile, multiplier=self.multiplier)
+            if power:
+                self.start_power()
+                self.emit('power', pos=tile)
+            if self.eaten in FRUIT_AT_DOTS:
+                self.fruit_timer = FRUIT_TIME
+                self.emit('fruit_appear', pos=maze.FRUIT_TILE)
+            if len(self.dots) == LAST_SPURT_DOTS:
+                self.emit('last_spurt')
+        if tile == maze.FRUIT_TILE and self.fruit_timer > 0:
+            self.fruit_timer = 0.0
+            name, points = fruit(self.level)
+            self.combo_timer = COMBO_WINDOW
+            self.add_score(points)
+            self.add_gauge(25)
+            self.emit('fruit', pos=tile, points=points, kind=name)
 
-    def reset_map(self):
-        self.game_map = map.create_game_map()
-        self.fruit_map = map.create_fruit_map()
+    # ---- ゴーストとの関係 ----
+    def start_power(self):
+        self.power_timer = self.params.fright_time
+        self.chain = 0
+        for g in self.ghosts:
+            g.scare()
 
+    def _end_power(self):
+        self.power_timer = 0.0
+        self.chain = 0
+        for g in self.ghosts:
+            g.fright = False
+        self.emit('power_end')
 
-class ReadyScreen(Screen):
-    def __init__(self):
-        pass
+    def distance(self, ghost):
+        dx, dy = maze.delta(self.pacman.pos, ghost.pos)
+        return math.hypot(dx, dy)
 
+    def collide(self):
+        for g in self.ghosts:
+            if g.mode not in ('hunt', 'leave'):
+                g.near = False
+                continue
+            d = self.distance(g)
+            if g.fright:
+                if d < HIT_DISTANCE + 0.15:
+                    self._eat_ghost(g)
+            elif g.stun > 0:
+                if d < HIT_DISTANCE + 0.3:      # 重なったまま動き出して即ミス、を防ぐ
+                    g.stun = max(g.stun, 0.3)
+            elif d < HIT_DISTANCE:
+                if self.dash_timer > 0:
+                    self._pierce(g)
+                else:
+                    self._die()
+                    return
+            else:
+                self.near_check(g, d)
 
-class EndScreen(Screen):
-    def __init__(self):
-        pass
+    def _eat_ghost(self, g):
+        points = GHOST_SCORES[min(self.chain, 3)]
+        self.chain += 1
+        self.combo_timer = COMBO_WINDOW
+        g.mode, g.fright, g.path = 'eyes', False, []
+        self.add_score(points)
+        self.add_gauge(15)
+        self.emit('ghost', pos=g.pos, points=points, chain=self.chain, role=g.role)
+        if self.chain == 4:
+            self.add_score(3000)
+            self.emit('perfect', pos=g.pos, points=3000)
 
+    def _pierce(self, g):
+        g.stun = STUN_TIME
+        g.near, g.last_near = False, self.time
+        points = 2 * NEAR_MISS_SCORE * self.multiplier
+        self.combo_timer = COMBO_WINDOW
+        self.add_score(points)
+        self.emit('pierce', pos=g.pos, points=points, role=g.role)
 
-class GameScreen(Screen):
-    def __init__(self):
-        pass
+    def near_check(self, g, d):
+        """すれすれまで近づいてから離れられたら、すれちがいボーナス。"""
+        if d < NEAR_DISTANCE:
+            g.near = True
+        elif g.near and d > NEAR_EXIT:
+            g.near = False
+            if self.time - g.last_near > 2.0:
+                g.last_near = self.time
+                points = NEAR_MISS_SCORE * self.multiplier
+                self.combo_timer = COMBO_WINDOW
+                self.add_score(points)
+                self.add_gauge(20)
+                self.emit('near', pos=self.pacman.pos, points=points)
 
-    def draw(self):
-        pass
+    def _die(self):
+        self.deaths += 1
+        self.state, self.state_timer = 'dying', DYING_TIME
+        self.combo = 0
+        self.dash_timer = 0.0
+        self.emit('die', pos=self.pacman.pos)
 
-    def world_state(self):
-        pass
-
-    def update(self):
-        pass
-
-
-def convert_to_pixel(x, y):
-    x_pixel = wall_size * x
-    y_pixel = wall_size * y
-    return x_pixel, y_pixel
-
-
-def find_corrdinate(x, y):
-    for y_cor in range(game_max_row):
-        for x_cor in range(game_max_col):
-            x_pixel, y_pixel = convert_to_pixel(x_cor, y_cor)
-            check_box = pygame.Rect(x_pixel, y_pixel, wall_size, wall_size)
-            if check_box.collidepoint(x, y):
-                return x_cor, y_cor
-    return None, None
-
-
-def check_wall(x, y):
-    x, y = find_corrdinate(x, y)
-    wall = []
-
-    if x == None or y == None or \
-        x == game_min_col or x == (game_max_col -1) or \
-        y == game_min_row or y == (game_max_row -1):
-        return wall
-
-    if world_state.game_map[y-1][x] == have_wall:
-        wall.append('up')
-    if world_state.game_map[y+1][x] == have_wall:
-        wall.append('down')
-    if world_state.game_map[y][x-1] == have_wall:
-        wall.append('left')
-    if world_state.game_map[y][x+1] == have_wall:
-        wall.append('right')
-    if world_state.game_map[x+1][y+1] == have_wall:
-        wall.append('bottom_right')
-    if world_state.game_map[x+1][y-1] == have_wall:
-        wall.append('top_right')
-    if world_state.game_map[x-1][y+1] == have_wall:
-        wall.append('bottom_left')
-    if world_state.game_map[x-1][y-1] == have_wall:
-        wall.append('top_left')
-
-    return wall
-
-
-def move_easier(wall_direction):
-    self_x, self_y = find_corrdinate(character.pacman.x, character.pacman.y)
-    threshhold = 40
-
-    if len(wall_direction) > 0: # create limitness in order not to go through the wall
-        for direction in wall_direction:
-            if direction == 'up':
-                if (character.pacman.y - pacman_size/2) < convert_to_pixel(self_x, self_y)[1]:
-                    character.pacman.y = character.pacman.old_y
-            elif direction == 'down':
-                if (character.pacman.y + pacman_size/2) > convert_to_pixel(self_x, self_y + 1)[1]:
-                    character.pacman.y = character.pacman.old_y
-            elif direction == 'left':
-                if (character.pacman.x - pacman_size/2) < convert_to_pixel(self_x, self_y)[0]:
-                    character.pacman.x = character.pacman.old_x
-            elif direction == 'right':
-                if (character.pacman.x + pacman_size/2) > convert_to_pixel(self_x + 1, self_y)[0]:
-                    character.pacman.x = character.pacman.old_x
-            elif direction == 'top_right':
-                if (convert_to_pixel(self_x, self_y+1)[1] + threshhold) > character.pacman.y and \
-                    character.pacman.y > (convert_to_pixel(self_x, self_y)[1] - threshhold):
-                    if character.pacman.direction == 'right':
-                        character.pacman.y = convert_to_pixel(self_x, self_y)[1] + pacman_size/2
-                if (convert_to_pixel(self_x, self_y)[0] - threshhold) < character.pacman.x and \
-                    character.pacman.x < (convert_to_pixel(self_x+1, self_y)[0] + threshhold):
-                    if character.pacman.direction == 'up':
-                        character.pacman.x = convert_to_pixel(self_x, self_y)[0] + pacman_size/2
-            elif direction == 'top_left':
-                if character.pacman.y > (convert_to_pixel(self_x, self_y)[1] - threshhold) and \
-                    (character.pacman.y + pacman_size/2) < (convert_to_pixel(self_x, self_y+1)[1] + threshhold):
-                    if character.pacman.direction == 'left':
-                        character.pacman.y = convert_to_pixel(self_x, self_y)[1] + pacman_size/2
-                if (convert_to_pixel(self_x+1, self_y)[0] + threshhold) > character.pacman.x and \
-                        (character.pacman.x - pacman_size/2) > (convert_to_pixel(self_x, self_y)[0] - threshhold):
-                    if character.pacman.direction == 'up':
-                        character.pacman.x = convert_to_pixel(self_x, self_y)[0] + pacman_size/2
-            elif direction == 'bottom_right':
-                if (convert_to_pixel(self_x, self_y+1)[1] + threshhold) > character.pacman.y and \
-                    character.pacman.y > (convert_to_pixel(self_x, self_y)[1] - threshhold):
-                    if character.pacman.direction == 'right':
-                        character.pacman.y = convert_to_pixel(self_x, self_y)[1] + pacman_size/2
-                if (convert_to_pixel(self_x+1, self_y)[0] + threshhold) > character.pacman.x and \
-                    character.pacman.x > (convert_to_pixel(self_x, self_y)[0] - threshhold):
-                    if character.pacman.direction == 'down':
-                        character.pacman.x = convert_to_pixel(self_x, self_y)[0] + pacman_size/2
-            elif direction == 'bottom_left':
-                if character.pacman.y > (convert_to_pixel(self_x, self_y)[1] - threshhold) and \
-                    character.pacman.y < (convert_to_pixel(self_x, self_y+1)[1] + threshhold):
-                    if character.pacman.direction == 'left':
-                        character.pacman.y = convert_to_pixel(self_x, self_y)[1] + pacman_size/2
-                if (convert_to_pixel(self_x+1, self_y)[0] + threshhold) > character.pacman.x and \
-                    character.pacman.x  > (convert_to_pixel(self_x, self_y)[0] - threshhold):
-                    if character.pacman.direction == 'down':
-                        character.pacman.x = convert_to_pixel(self_x, self_y)[0] + pacman_size/2
-
-    if (character.pacman.y - pacman_size/2) >= max_height:
-        character.pacman.y = min_height - pacman_size/2
-    elif (character.pacman.x - pacman_size/2) >= max_width:
-        character.pacman.x = min_width - pacman_size/2
-    elif (character.pacman.y + pacman_size/2) <= min_height:
-        character.pacman.y = max_height + pacman_size/2
-    elif (character.pacman.x + pacman_size/2) <= min_width:
-        character.pacman.x = max_width + pacman_size/2
-
-
-world_state = WorldState()
+    def measure_threat(self):
+        """パックマンからの道のりで、ゴーストの近さを測る。"""
+        origin = self.pacman.nearest
+        if getattr(self, '_origin', None) != origin:
+            self._origin = origin
+            self.pac_distance = maze.distances(origin)
+        near = sorted(self.pac_distance.get(g.tile, FAR) for g in self.ghosts if g.dangerous)
+        near += [FAR, FAR]
+        self.threat = near[0]
+        margin = 1 if self.lives == 1 else 0        # 最後の1機は早めに緊張させる
+        self.tense = near[0] <= 5 + margin or (near[0] <= 7 + margin and near[1] <= 8 + margin)
